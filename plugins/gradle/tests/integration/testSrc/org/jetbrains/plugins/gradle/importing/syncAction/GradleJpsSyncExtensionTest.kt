@@ -1,11 +1,15 @@
 // Copyright 2000-2025 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package org.jetbrains.plugins.gradle.importing.syncAction
 
+import com.intellij.openapi.application.edtWriteAction
+import com.intellij.openapi.module.ModuleManager
+import com.intellij.openapi.roots.ModuleRootManager
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.io.toCanonicalPath
 import com.intellij.openapi.util.registry.Registry
 import com.intellij.openapi.util.use
 import com.intellij.platform.backend.workspace.workspaceModel
+import com.intellij.platform.testFramework.assertion.collectionAssertion.CollectionAssertions
 import com.intellij.platform.testFramework.assertion.moduleAssertion.ContentRootAssertions
 import com.intellij.platform.testFramework.assertion.moduleAssertion.ExModuleOptionAssertions
 import com.intellij.platform.testFramework.assertion.moduleAssertion.ExcludeUrlAssertions
@@ -322,6 +326,67 @@ class GradleJpsSyncExtensionTest {
         ContentRootAssertions.assertContentRootsOrdered(module, listOf(contentRootPath))
         ExcludeUrlAssertions.assertExcludedUrlsOrdered(module, listOf(excludeUrlPath))
       }
+    }
+  }
+
+  @Test
+  fun `test user exclude added via ContentEntry survives GradleBaseSyncExtension replaceBySource`(): Unit = runBlocking {
+    val moduleName = "phased-sync-module"
+    val contentRootPath = virtualFileUrl(projectPath.resolve("contentRoot"))
+    val userOnlyExcludePath = virtualFileUrl(projectPath.resolve("contentRoot/userOnlyExcluded"))
+    val userAndGradleExcludePath = virtualFileUrl(projectPath.resolve("contentRoot/userAndGradleExcluded"))
+    val staleGradleExcludePath = virtualFileUrl(projectPath.resolve("contentRoot/staleGradleExcluded"))
+    val keptGradleExcludePath = virtualFileUrl(projectPath.resolve("contentRoot/keptGradleExcluded"))
+
+    val phase = GradleSyncPhase.ADDITIONAL_MODEL_PHASE
+    val entitySource = GradleTestEntitySource(projectPath.toCanonicalPath(), phase)
+
+    project.workspaceModel.update("Add phased-sync module") { storage ->
+      storage addEntity ModuleEntity(moduleName, emptyList(), entitySource) {
+        contentRoots += ContentRootEntity(contentRootPath, emptyList(), entitySource)
+      }
+    }
+
+    edtWriteAction {
+      val module = ModuleManager.getInstance(project).findModuleByName(moduleName)!!
+      val modifiableModel = ModuleRootManager.getInstance(module).modifiableModel
+      val contentEntry = modifiableModel.contentEntries.single()
+      contentEntry.addExcludeFolder(userOnlyExcludePath.url)
+      contentEntry.addExcludeFolder(userAndGradleExcludePath.url)
+      contentEntry.addExcludeFolder(staleGradleExcludePath.url, true)
+      modifiableModel.commit()
+    }
+
+    val syncStorage = MutableEntityStorage.create()
+    syncStorage addEntity ModuleEntity(moduleName, emptyList(), entitySource) {
+      contentRoots += ContentRootEntity(contentRootPath, emptyList(), entitySource) {
+        excludedUrls = listOf(
+          ExcludeUrlEntity(keptGradleExcludePath, entitySource),
+          ExcludeUrlEntity(userAndGradleExcludePath, entitySource),
+        )
+      }
+    }
+
+    val context = mock<ProjectResolverContext> {
+      on { project } doReturn project
+      on { projectPath } doReturn projectPath.toCanonicalPath()
+    }
+
+    project.workspaceModel.update("Simulate Gradle phased sync resync") { projectStorage ->
+      GradleJpsSyncExtension().updateProjectModel(context, syncStorage, projectStorage, phase)
+      GradleBaseSyncExtension().updateProjectModel(context, syncStorage, projectStorage, phase)
+    }
+    Mockito.reset(context)
+
+    val snapshot = project.workspaceModel.currentSnapshot
+    ModuleAssertions.assertModuleEntity(snapshot, moduleName) { module ->
+      Assertions.assertEquals(entitySource, module.entitySource)
+      ContentRootAssertions.assertContentRootsOrdered(module, listOf(contentRootPath))
+      val actualExcludedUrls = module.contentRoots.flatMap { it.excludedUrls.map { excluded -> excluded.url } }
+      CollectionAssertions.assertEqualsUnordered(
+        listOf(userOnlyExcludePath, userAndGradleExcludePath, keptGradleExcludePath),
+        actualExcludedUrls,
+      )
     }
   }
 

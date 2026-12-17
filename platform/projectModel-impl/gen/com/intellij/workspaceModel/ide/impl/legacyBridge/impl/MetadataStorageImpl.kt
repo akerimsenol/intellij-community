@@ -45,6 +45,18 @@ internal object MetadataStorageImpl : MetadataStorageBase() {
                                        supertypes = listOf("com.intellij.platform.workspace.jps.GlobalStorageEntitySource",
                                                            "com.intellij.platform.workspace.storage.EntitySource"))
     addMetadata(typeMetadata)
+    typeMetadata =
+      FinalClassMetadata.ObjectMetadata(fqName = "com.intellij.workspaceModel.ide.impl.legacyBridge.module.roots.UserExcludedEntitySource",
+                                        properties = listOf(OwnPropertyMetadata(isComputable = false,
+                                                                                isKey = false,
+                                                                                isOpen = false,
+                                                                                name = "virtualFileUrl",
+                                                                                valueType = ValueTypeMetadata.SimpleType.CustomType(
+                                                                                  isNullable = true,
+                                                                                  typeMetadata = FinalClassMetadata.KnownClass(fqName = "com.intellij.platform.workspace.storage.url.VirtualFileUrl")),
+                                                                                withDefault = false)),
+                                        supertypes = listOf("com.intellij.platform.workspace.storage.EntitySource"))
+    addMetadata(typeMetadata)
   }
 
   override fun initializeMetadataHash() {
@@ -53,5 +65,7 @@ internal object MetadataStorageImpl : MetadataStorageBase() {
                     metadataHash = 43209839)
     addMetadataHash(typeFqn = "com.intellij.workspaceModel.ide.impl.legacyBridge.library.LegacyCustomLibraryEntitySource",
                     metadataHash = 796670796)
+    addMetadataHash(typeFqn = "com.intellij.workspaceModel.ide.impl.legacyBridge.module.roots.UserExcludedEntitySource",
+                    metadataHash = 606286284)
   }
 }

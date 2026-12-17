@@ -132,7 +132,7 @@ internal class ModifiableContentEntryBridge(
 
     if (excludeUrl !in currentContentEntry.value.entity.excludedUrls.map { it.url }) {
       updateContentEntry {
-        val source = if (!isAutomaticallyImported) getInternalFileSource(entitySource) ?: entitySource else entitySource
+        val source = if (!isAutomaticallyImported) getInternalFileSource(entitySource) ?: UserExcludedEntitySource else entitySource
         excludedUrls = excludedUrls + ExcludeUrlEntity(excludeUrl, source)
       }
     }
@@ -308,3 +308,12 @@ private fun Logger.debugWithTrace(msg: () -> String) {
   val e = if (this.isTraceEnabled) RuntimeException("Stack trace of the log entry:") else null
   this.debug(e, msg)
 }
+
+
+/**
+ * Entity source for user-added excluded folders on content roots whose [EntitySource] does not have an underlying JPS file source
+ * (e.g. build-system-native entities such as Gradle phased sync). Kept distinct from both the content root's source (so build-system
+ * `replaceBySource` preserves user exclusions across resyncs) and [com.intellij.platform.workspace.jps.JpsFileEntitySource] (so JPS
+ * synchronization neither writes `.iml` files nor drops them on reload).
+ */
+internal object UserExcludedEntitySource : EntitySource
