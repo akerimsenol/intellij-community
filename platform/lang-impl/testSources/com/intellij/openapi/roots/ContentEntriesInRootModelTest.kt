@@ -1,7 +1,19 @@
 // Copyright 2000-2020 JetBrains s.r.o. Use of this source code is governed by the Apache 2.0 license that can be found in the LICENSE file.
 package com.intellij.openapi.roots
 
+import com.intellij.openapi.application.runWriteActionAndWait
 import com.intellij.openapi.module.Module
+import com.intellij.platform.backend.workspace.WorkspaceModel
+import com.intellij.platform.workspace.jps.JpsFileEntitySource
+import com.intellij.platform.workspace.jps.JpsImportedEntitySource
+import com.intellij.platform.workspace.jps.entities.ContentRootEntity
+import com.intellij.platform.workspace.jps.entities.ExcludeUrlEntity
+import com.intellij.platform.workspace.jps.entities.ModuleEntity
+import com.intellij.platform.workspace.jps.entities.ModuleId
+import com.intellij.platform.workspace.jps.entities.modifyModuleEntity
+import com.intellij.platform.workspace.storage.EntitySource
+import com.intellij.platform.workspace.storage.MutableEntityStorage
+import com.intellij.workspaceModel.ide.legacyBridge.findModuleEntity
 import com.intellij.testFramework.junit5.TestApplication
 import com.intellij.testFramework.rules.ProjectModelExtension
 import org.assertj.core.api.Assertions.assertThat
@@ -279,5 +291,103 @@ class ContentEntriesInRootModelTest {
     assertThat(secondContentEntry.url).isEqualTo(secondContentRoot.url)
     assertThat(secondContentEntry.sourceFolders.map { it.url }).containsExactlyInAnyOrder(secondContentRoot.url,
                                                                                           sourceFolderForSecondContentEntry.url)
+  }
+
+  @Test
+  fun `add exclude folder on non-JPS content root uses separate source and survives replaceBySource`() {
+    val contentRoot = projectModel.baseProjectDir.newVirtualDirectory("content")
+    val userExcluded = projectModel.baseProjectDir.newVirtualDirectory("content/userExcluded")
+    val autoExcluded = projectModel.baseProjectDir.newVirtualDirectory("content/autoExcluded")
+    val keptAutoExcluded = projectModel.baseProjectDir.newVirtualDirectory("content/keptAutoExcluded")
+
+    val externalSource = object : EntitySource {}
+    val workspaceModel = WorkspaceModel.getInstance(projectModel.project)
+    val vfuManager = workspaceModel.getVirtualFileUrlManager()
+
+    runWriteActionAndWait {
+      workspaceModel.updateProjectModel("Set non-JPS entity source") { storage ->
+        val moduleEntity = module.findModuleEntity(storage)!!
+        storage.modifyModuleEntity(moduleEntity) {
+          this.entitySource = externalSource
+          this.contentRoots = mutableListOf(
+            ContentRootEntity(vfuManager.storeAndGet(contentRoot.url), emptyList(), externalSource)
+          )
+        }
+      }
+    }
+
+    val model = createModifiableModel(module)
+    val entry = model.contentEntries.single()
+    entry.addExcludeFolder(userExcluded)
+    entry.addExcludeFolder(autoExcluded.url, true)
+    commitModifiableRootModel(model)
+
+    val excludesByUrl = workspaceModel.currentSnapshot.resolve(ModuleId(module.name))!!
+      .contentRoots.single().excludedUrls.associate { it.url.url to it.entitySource }
+    assertThat(excludesByUrl.keys).containsExactlyInAnyOrder(userExcluded.url, autoExcluded.url)
+    assertThat(excludesByUrl[autoExcluded.url]).isEqualTo(externalSource)
+    assertThat(excludesByUrl[userExcluded.url]).isNotEqualTo(externalSource)
+    assertThat(excludesByUrl[userExcluded.url]).isNotInstanceOf(JpsFileEntitySource::class.java)
+
+    val replacement = MutableEntityStorage.create()
+    replacement.addEntity(
+      ModuleEntity(module.name, emptyList(), externalSource) {
+        contentRoots = listOf(
+          ContentRootEntity(vfuManager.storeAndGet(contentRoot.url), emptyList(), externalSource) {
+            excludedUrls = listOf(ExcludeUrlEntity(vfuManager.storeAndGet(keptAutoExcluded.url), externalSource))
+          }
+        )
+      }
+    )
+
+    runWriteActionAndWait {
+      workspaceModel.updateProjectModel("Simulate build system resync") { storage ->
+        storage.replaceBySource({ it == externalSource }, replacement)
+      }
+    }
+
+    val remainingUrls = ModuleRootManager.getInstance(module).contentEntries.single().excludeFolderUrls
+    assertThat(remainingUrls).containsExactlyInAnyOrder(userExcluded.url, keptAutoExcluded.url)
+
+    val removeModel = createModifiableModel(module)
+    assertThat(removeModel.contentEntries.single().removeExcludeFolder(userExcluded.url)).isTrue()
+    commitModifiableRootModel(removeModel)
+    assertThat(ModuleRootManager.getInstance(module).contentEntries.single().excludeFolderUrls)
+      .containsExactly(keptAutoExcluded.url)
+  }
+
+  @Test
+  fun `add exclude folder on JpsImportedEntitySource unwraps internal file source`() {
+    val contentRoot = projectModel.baseProjectDir.newVirtualDirectory("imported")
+    val userExcluded = projectModel.baseProjectDir.newVirtualDirectory("imported/userExcluded")
+    val autoExcluded = projectModel.baseProjectDir.newVirtualDirectory("imported/autoExcluded")
+
+    val workspaceModel = WorkspaceModel.getInstance(projectModel.project)
+    val vfuManager = workspaceModel.getVirtualFileUrlManager()
+    val internalFile = workspaceModel.currentSnapshot.resolve(ModuleId(module.name))!!.entitySource as JpsFileEntitySource
+    val importedSource = JpsImportedEntitySource(internalFile, "GRADLE", true)
+
+    runWriteActionAndWait {
+      workspaceModel.updateProjectModel("Set JpsImportedEntitySource") { storage ->
+        val moduleEntity = module.findModuleEntity(storage)!!
+        storage.modifyModuleEntity(moduleEntity) {
+          this.entitySource = importedSource
+          this.contentRoots = mutableListOf(
+            ContentRootEntity(vfuManager.storeAndGet(contentRoot.url), emptyList(), importedSource)
+          )
+        }
+      }
+    }
+
+    val model = createModifiableModel(module)
+    val entry = model.contentEntries.single()
+    entry.addExcludeFolder(userExcluded)
+    entry.addExcludeFolder(autoExcluded.url, true)
+    commitModifiableRootModel(model)
+
+    val excludesByUrl = workspaceModel.currentSnapshot.resolve(ModuleId(module.name))!!
+      .contentRoots.single().excludedUrls.associate { it.url.url to it.entitySource }
+    assertThat(excludesByUrl[userExcluded.url]).isEqualTo(internalFile)
+    assertThat(excludesByUrl[autoExcluded.url]).isEqualTo(importedSource)
   }
 }
