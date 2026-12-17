@@ -2,6 +2,7 @@
 
 package org.jetbrains.kotlin.idea.gradleJava.configuration.mpp
 
+import org.jetbrains.kotlin.gradle.idea.tcs.IdeaKotlinBinaryDependency
 import org.jetbrains.kotlin.gradle.idea.tcs.IdeaKotlinProjectArtifactDependency
 import org.jetbrains.kotlin.gradle.idea.tcs.IdeaKotlinUnresolvedBinaryDependency
 import org.jetbrains.kotlin.idea.gradleJava.configuration.KotlinMppGradleProjectResolver
@@ -68,6 +69,10 @@ internal fun KotlinMppGradleProjectResolver.Context.populateModuleDependenciesWi
         extensionInstance.afterPopulateSourceSetDependencies(
             this, sourceSetDataNode, sourceSet, substitutedSourceSetDependencies, createdDependencyNodes
         )
+
+        substitutedSourceSetDependencies.filterIsInstance<IdeaKotlinBinaryDependency>().forEach { dependency ->
+            sourceSetDataNode.linkProjectLibrary(dependency)
+        }
 
         shareProjectLibraryTargets(projectDataNode, createdDependencyNodes)
     }

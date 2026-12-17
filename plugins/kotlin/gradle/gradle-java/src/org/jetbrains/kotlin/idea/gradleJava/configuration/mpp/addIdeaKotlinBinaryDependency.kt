@@ -67,27 +67,30 @@ fun DataNode<GradleSourceSetData>.addDependency(dependency: IdeaKotlinBinaryDepe
         }
     }
 
-    /*
-    Handle dependencies that are marked as 'project level'.
-    Those dependencies are not bound to the particular SourceSet, unless the binaries differ (see [tryLinkProjectLibrary]).
-    This block needs the final name and roots of the library.
-     */
-    if (dependency.isIdeaProjectLevel) {
-        val projectNode = getParent(ProjectData::class.java)
-        val library = dependencyNode.data.target
-        dependencyNode.data.level = when {
-            dependency.isNativeDistribution -> {
-                // No module-level fallback: native distribution libraries must stay project-level (see [KotlinNativeLibrariesFixer])
-                GradleProjectResolverUtil.linkProjectLibrary(projectNode, library)
-                LibraryLevel.PROJECT
-            }
-
-            projectNode != null && tryLinkProjectLibrary(projectNode, library) -> LibraryLevel.PROJECT
-            else -> LibraryLevel.MODULE
-        }
-    }
-
     return dependencyNode
+}
+
+/*
+Handle dependencies that are marked as 'project level'.
+Those dependencies are not bound to the particular SourceSet, unless the binaries differ (see [tryLinkProjectLibrary]).
+This block needs the final name and roots of the library, so it must run after
+[KotlinMppGradleProjectResolverExtension.afterPopulateSourceSetDependencies] has finalized the library roots.
+ */
+internal fun DataNode<GradleSourceSetData>.linkProjectLibrary(dependency: IdeaKotlinBinaryDependency) {
+    if (!dependency.isIdeaProjectLevel) return
+    val dependencyNode = findLibraryDependencyNode(dependency) ?: return
+    val projectNode = getParent(ProjectData::class.java)
+    val library = dependencyNode.data.target
+    dependencyNode.data.level = when {
+        dependency.isNativeDistribution -> {
+            // No module-level fallback: native distribution libraries must stay project-level (see [KotlinNativeLibrariesFixer])
+            GradleProjectResolverUtil.linkProjectLibrary(projectNode, library)
+            LibraryLevel.PROJECT
+        }
+
+        projectNode != null && tryLinkProjectLibrary(projectNode, library) -> LibraryLevel.PROJECT
+        else -> LibraryLevel.MODULE
+    }
 }
 
 private val PROJECT_LIBRARIES_BY_INTERNAL_NAME: Key<MutableMap<String, LibraryData>> =
