@@ -11,9 +11,12 @@ import com.intellij.openapi.externalSystem.model.project.ProjectCoordinate
 import com.intellij.openapi.externalSystem.service.project.IdeModifiableModelsProvider
 import com.intellij.openapi.module.Module
 import com.intellij.openapi.roots.libraries.Library
+import com.intellij.platform.workspace.jps.entities.LibraryEntity
+import com.intellij.platform.workspace.jps.entities.ModuleEntity
 import com.intellij.platform.workspace.jps.entities.modifyLibraryEntity
 import com.intellij.platform.workspace.jps.entities.modifyModuleEntity
 import com.intellij.platform.workspace.storage.EntitySource
+import com.intellij.platform.workspace.storage.MutableEntityStorage
 import com.intellij.workspaceModel.ide.legacyBridge.findLibraryEntity
 import com.intellij.workspaceModel.ide.legacyBridge.findModuleEntity
 import org.jetbrains.annotations.ApiStatus
@@ -24,7 +27,19 @@ public object JavaBridgeCoordinateEntitySource : EntitySource
 public fun IdeModifiableModelsProvider.setModuleCoordinates(module: Module, moduleData: ModuleData) {
   val moduleCoordinates = moduleData.publication?.toMavenCoordinates() ?: return
   val moduleEntity = module.findModuleEntity(actualStorageBuilder) ?: return
-  actualStorageBuilder.modifyModuleEntity(moduleEntity) {
+  actualStorageBuilder.setModuleCoordinates(moduleEntity, moduleCoordinates)
+}
+
+/**
+ * Sets Maven coordinates of the [moduleEntity].
+ * Does nothing if the module already has the same coordinates to avoid replacing the entity in the workspace model.
+ */
+private fun MutableEntityStorage.setModuleCoordinates(moduleEntity: ModuleEntity, moduleCoordinates: MavenCoordinates) {
+  val existingCoordinates = moduleEntity.mavenCoordinates
+  if (existingCoordinates?.coordinates == moduleCoordinates && existingCoordinates.entitySource == JavaBridgeCoordinateEntitySource) {
+    return
+  }
+  modifyModuleEntity(moduleEntity) {
     mavenCoordinates = ModuleMavenCoordinateEntity(moduleCoordinates, JavaBridgeCoordinateEntitySource)
   }
 }
@@ -33,7 +48,20 @@ public fun IdeModifiableModelsProvider.setModuleCoordinates(module: Module, modu
 public fun IdeModifiableModelsProvider.setLibraryCoordinates(library: Library, libraryData: LibraryData) {
   val libraryCoordinates = libraryData.toMavenCoordinates() ?: return
   val libraryEntity = library.findLibraryEntity(actualStorageBuilder) ?: return
-  actualStorageBuilder.modifyLibraryEntity(libraryEntity) {
+  actualStorageBuilder.setLibraryCoordinates(libraryEntity, libraryCoordinates)
+}
+
+/**
+ * Sets Maven coordinates of the [libraryEntity].
+ * Does nothing if the library already has the same coordinates to avoid replacing the entity in the workspace model,
+ * which would otherwise mark the library as changed and trigger rescanning of its roots on every re-import.
+ */
+private fun MutableEntityStorage.setLibraryCoordinates(libraryEntity: LibraryEntity, libraryCoordinates: MavenCoordinates) {
+  val existingCoordinates = libraryEntity.mavenCoordinates
+  if (existingCoordinates?.coordinates == libraryCoordinates && existingCoordinates.entitySource == JavaBridgeCoordinateEntitySource) {
+    return
+  }
+  modifyLibraryEntity(libraryEntity) {
     mavenCoordinates = LibraryMavenCoordinateEntity(libraryCoordinates, JavaBridgeCoordinateEntitySource)
   }
 }
