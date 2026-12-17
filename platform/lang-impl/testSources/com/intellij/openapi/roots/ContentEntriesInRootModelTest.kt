@@ -1,7 +1,15 @@
 // Copyright 2000-2020 JetBrains s.r.o. Use of this source code is governed by the Apache 2.0 license that can be found in the LICENSE file.
 package com.intellij.openapi.roots
 
+import com.intellij.openapi.application.runWriteAction
 import com.intellij.openapi.module.Module
+import com.intellij.platform.backend.workspace.WorkspaceModel
+import com.intellij.platform.backend.workspace.toVirtualFileUrl
+import com.intellij.platform.workspace.jps.entities.ContentRootEntity
+import com.intellij.platform.workspace.jps.entities.ModuleId
+import com.intellij.platform.workspace.jps.entities.modifyModuleEntity
+import com.intellij.platform.workspace.storage.EntitySource
+import com.intellij.testFramework.runInEdtAndWait
 import com.intellij.testFramework.junit5.TestApplication
 import com.intellij.testFramework.rules.ProjectModelExtension
 import org.assertj.core.api.Assertions.assertThat
@@ -279,5 +287,33 @@ class ContentEntriesInRootModelTest {
     assertThat(secondContentEntry.url).isEqualTo(secondContentRoot.url)
     assertThat(secondContentEntry.sourceFolders.map { it.url }).containsExactlyInAnyOrder(secondContentRoot.url,
                                                                                           sourceFolderForSecondContentEntry.url)
+  }
+
+  private object AnotherEntitySource : EntitySource
+
+  @Test
+  fun `remove content entry with duplicate entities for the same url`() {
+    val contentRoot = projectModel.baseProjectDir.newVirtualDirectory("content")
+    ModuleRootModificationUtil.addContentRoot(module, contentRoot)
+    val workspaceModel = WorkspaceModel.getInstance(projectModel.project)
+    val url = contentRoot.toVirtualFileUrl(workspaceModel.getVirtualFileUrlManager())
+    // ContentRootEntity has no symbolic id, so a second entity with the same URL can be attached to the module.
+    runInEdtAndWait {
+      runWriteAction {
+        workspaceModel.updateProjectModel("Add duplicate content root") { builder ->
+          val moduleEntity = builder.resolve(ModuleId(module.name))!!
+          builder.modifyModuleEntity(moduleEntity) {
+            contentRoots += ContentRootEntity(url, emptyList(), AnotherEntitySource)
+          }
+        }
+      }
+    }
+    assertThat(workspaceModel.currentSnapshot.resolve(ModuleId(module.name))!!.contentRoots.count { it.url == url }).isEqualTo(2)
+
+    val model = createModifiableModel(module)
+    model.removeContentEntry(model.contentEntries.first { it.url == contentRoot.url })
+    val committed = commitModifiableRootModel(model)
+    assertThat(committed.contentEntries).isEmpty()
+    assertThat(workspaceModel.currentSnapshot.resolve(ModuleId(module.name))!!.contentRoots).isEmpty()
   }
 }

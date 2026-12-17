@@ -266,11 +266,17 @@ internal class ModifiableRootModelBridgeImpl(
     val entryImpl = entry as ModifiableContentEntryBridge
     val contentEntryUrl = entryImpl.contentEntryUrl
 
-    val entity = currentModel.contentEntities.firstOrNull { it.url == contentEntryUrl }
-                 ?: error("ContentEntry $entry does not belong to modifiableRootModel of module ${moduleBridge.name}")
+    // ContentRootEntity has no SymbolicEntityId, so several entities with the same URL may be attached to one module (e.g. after
+    // concurrent updates of the workspace model). They are indistinguishable through the ContentEntry API, so remove all of them.
+    val entities = currentModel.contentEntities.filter { it.url == contentEntryUrl }
+    if (entities.isEmpty()) {
+      error("ContentEntry $entry does not belong to modifiableRootModel of module ${moduleBridge.name}")
+    }
 
     entry.clearSourceFolders()
-    diff.removeEntity(entity)
+    for (entity in entities) {
+      diff.removeEntity(entity)
+    }
 
     if (assertChangesApplied && contentEntries.any { it.url == contentEntryUrl.url }) {
       error("removeContentEntry: removed content entry url '$contentEntryUrl' still exists after removing")
