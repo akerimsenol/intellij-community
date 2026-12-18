@@ -73,6 +73,7 @@ import org.jetbrains.plugins.gradle.model.data.BuildParticipant;
 import org.jetbrains.plugins.gradle.model.data.BuildScriptClasspathData;
 import org.jetbrains.plugins.gradle.model.data.CompositeBuildData;
 import org.jetbrains.plugins.gradle.model.data.GradleSourceSetData;
+import org.jetbrains.plugins.gradle.properties.GradlePropertiesFile;
 import org.jetbrains.plugins.gradle.remote.impl.GradleLibraryNamesMixer;
 import org.jetbrains.plugins.gradle.service.execution.GradleExecutionHelper;
 import org.jetbrains.plugins.gradle.service.execution.GradleInitScriptUtil;
@@ -103,6 +104,7 @@ import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 
+import static com.intellij.gradle.toolingExtension.GradleToolingExtensionProperties.ISOLATED_PROJECTS_ENABLED_PROPERTY_KEY;
 import static com.intellij.gradle.toolingExtension.GradleToolingExtensionProperties.USE_RESILIENT_MODEL_FETCH_SYSTEM_PROPERTY_KEY;
 import static com.intellij.openapi.externalSystem.util.ExternalSystemApiUtil.find;
 import static com.intellij.openapi.externalSystem.util.ExternalSystemApiUtil.findAll;
@@ -629,6 +631,65 @@ public final class GradleProjectResolver implements ExternalSystemProjectResolve
       // collect extra command-line arguments
       executionSettings.withArguments(extension.getExtraCommandLineArgs());
     });
+    if (isIsolatedProjectsEnabled(executionSettings, resolverContext)) {
+      executionSettings.withArgument("-D" + ISOLATED_PROJECTS_ENABLED_PROPERTY_KEY + "=true");
+    }
+  }
+
+  private static final String ISOLATED_PROJECTS_PROPERTY_PREFIX = "-Dorg.gradle.isolated-projects=";
+  private static final String UNSAFE_ISOLATED_PROJECTS_PROPERTY_PREFIX = "-Dorg.gradle.unsafe.isolated-projects=";
+
+  private static boolean isIsolatedProjectsEnabled(
+    @NotNull GradleExecutionSettings executionSettings,
+    @NotNull DefaultProjectResolverContext resolverContext
+  ) {
+    var project = resolverContext.getExternalSystemTaskId().findProject();
+    var projectPath = Path.of(resolverContext.getProjectPath());
+    var properties = project != null
+                     ? GradlePropertiesFile.getProperties(project, projectPath)
+                     : GradlePropertiesFile.getProperties(executionSettings.getServiceDirectory(), projectPath);
+    var isolatedProjectsProperty = properties.getIsolatedProjects();
+    boolean enabledFromProperties = isolatedProjectsProperty != null && isolatedProjectsProperty.getValue();
+    return isIsolatedProjectsEnabled(executionSettings, enabledFromProperties);
+  }
+
+  @VisibleForTesting
+  static boolean isIsolatedProjectsEnabled(
+    @NotNull GradleExecutionSettings executionSettings,
+    boolean enabledFromProperties
+  ) {
+    boolean enabled = enabledFromProperties;
+    for (String jvmArgument : executionSettings.getJvmArguments()) {
+      Boolean value = parseIsolatedProjectsSystemProperty(jvmArgument);
+      if (value != null) {
+        enabled = value;
+      }
+    }
+    for (String argument : executionSettings.getArguments()) {
+      if ("--isolated-projects".equals(argument)) {
+        enabled = true;
+      }
+      else if ("--no-isolated-projects".equals(argument)) {
+        enabled = false;
+      }
+      else {
+        Boolean value = parseIsolatedProjectsSystemProperty(argument);
+        if (value != null) {
+          enabled = value;
+        }
+      }
+    }
+    return enabled;
+  }
+
+  private static @Nullable Boolean parseIsolatedProjectsSystemProperty(@NotNull String argument) {
+    if (argument.startsWith(ISOLATED_PROJECTS_PROPERTY_PREFIX)) {
+      return Boolean.parseBoolean(argument.substring(ISOLATED_PROJECTS_PROPERTY_PREFIX.length()));
+    }
+    if (argument.startsWith(UNSAFE_ISOLATED_PROJECTS_PROPERTY_PREFIX)) {
+      return Boolean.parseBoolean(argument.substring(UNSAFE_ISOLATED_PROJECTS_PROPERTY_PREFIX.length()));
+    }
+    return null;
   }
 
   private static boolean isResilientModelFetchEnabled(@NotNull DefaultProjectResolverContext context) {

@@ -8,11 +8,17 @@ object GradleToolingExtensionProperties {
 
   const val PARALLEL_MODEL_FETCH_PROPERTY_KEY: String = "idea.parallelModelFetch.enabled"
 
+  const val ISOLATED_PROJECTS_ENABLED_PROPERTY_KEY: String = "idea.gradle.isolatedProjects.enabled"
+
   const val USE_RESILIENT_MODEL_FETCH_SYSTEM_PROPERTY_KEY: String = "idea.use.resilient.model.fetch"
 
   @JvmStatic
   fun isParallelModelFetchEnabled(): Boolean =
     java.lang.Boolean.getBoolean(PARALLEL_MODEL_FETCH_PROPERTY_KEY)
+
+  @JvmStatic
+  fun isIsolatedProjectsEnabled(): Boolean =
+    java.lang.Boolean.getBoolean(ISOLATED_PROJECTS_ENABLED_PROPERTY_KEY)
 
   @JvmStatic
   fun isResilientModelFetchApiUsed(): Boolean =

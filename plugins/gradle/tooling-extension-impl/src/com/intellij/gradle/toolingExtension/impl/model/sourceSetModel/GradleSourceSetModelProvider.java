@@ -1,6 +1,7 @@
 // Copyright 2000-2023 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package com.intellij.gradle.toolingExtension.impl.model.sourceSetModel;
 
+import com.intellij.gradle.toolingExtension.GradleToolingExtensionProperties;
 import com.intellij.gradle.toolingExtension.impl.model.warmUp.GradleTaskWarmUpRequest;
 import com.intellij.gradle.toolingExtension.impl.util.GradleModelProviderUtil;
 import com.intellij.gradle.toolingExtension.modelAction.GradleModelFetchPhase;
@@ -27,7 +28,16 @@ public class GradleSourceSetModelProvider implements ProjectImportModelProvider 
     @NotNull Collection<? extends GradleBuild> buildModels,
     @NotNull GradleModelConsumer modelConsumer
   ) {
-    GradleModelProviderUtil.buildModels(controller, buildModels, GradleTaskWarmUpRequest.class, GradleModelConsumer.NOOP);
-    GradleModelProviderUtil.buildModels(controller, buildModels, GradleSourceSetModel.class, modelConsumer);
+    if (GradleToolingExtensionProperties.isIsolatedProjectsEnabled()) {
+      GradleModelProviderUtil.buildModels(controller, buildModels, GradleTaskWarmUpRequest.class, GradleModelConsumer.NOOP);
+      GradleModelProviderUtil.buildModels(controller, buildModels, GradleSourceSetModel.class, modelConsumer);
+    }
+    else {
+      // Without Gradle Isolated Projects, Gradle's per-project model locks do not prevent cross-project
+      // access to unsynchronized DomainObjectCollection instances (e.g. SortedSetElementSource.pending)
+      // during concurrent task and configuration realization.
+      GradleModelProviderUtil.buildModelsInSequence(controller, buildModels, GradleTaskWarmUpRequest.class, GradleModelConsumer.NOOP);
+      GradleModelProviderUtil.buildModelsInSequence(controller, buildModels, GradleSourceSetModel.class, modelConsumer);
+    }
   }
 }
